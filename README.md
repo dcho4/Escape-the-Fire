@@ -2,6 +2,8 @@
 
 An indoor evacuation app that uses BLE beacons for real-time indoor positioning — a GPS alternative that works inside buildings.
 
+**Live demo:** https://escapethefirev2.vercel.app
+
 ---
 
 ## Prerequisites
@@ -29,14 +31,9 @@ An indoor evacuation app that uses BLE beacons for real-time indoor positioning 
 
 3. Start the app
 ```bash
-   node index.js
+   npm run web
 ```
-   Or:
-```bash
-   npm start
-```
-
-4. Open in browser using local host, or deploy using Vercel
+   This opens the app in your browser. For a phone, use `npm start`.
 
 ---
 
@@ -46,6 +43,7 @@ An indoor evacuation app that uses BLE beacons for real-time indoor positioning 
 
 1. Tap your room, or search for it, then tap **I'm here, show my exit**.
 2. Follow the green route. It changes automatically if a fire is reported.
+3. If every exit on your floor is blocked, the route takes the stairs to the other floor and out from there.
 
 **Admin view** (menu > Switch to admin)
 
@@ -77,7 +75,7 @@ Run `npm run check:map` afterwards. It fails if a route crosses a wall or a room
 
 **Port in use** — Run with a different port:
 ```bash
-PORT=4000 node index.js
+npm run web -- --port 4000
 ```
 
 **"Cannot find module"** — Make sure you ran `npm install` inside the `evacuation-app-blank` folder.
