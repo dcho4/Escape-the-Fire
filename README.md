@@ -42,11 +42,32 @@ An indoor evacuation app that uses BLE beacons for real-time indoor positioning 
 
 ## Usage
 
-1. Enable Bluetooth on your device
-2. Grant location/Bluetooth permissions when prompted
-3. The app will detect nearby beacons and calculate your position
-4. Your location appears on the floor map
-5. Follow the highlighted route to the nearest exit
+**Visitor view** (default)
+
+1. Tap your room, or search for it, then tap **I'm here, show my exit**.
+2. Follow the green route. It changes automatically if a fire is reported.
+
+**Admin view** (menu > Switch to admin)
+
+1. Tap **Report a fire**, tap the map, then **Confirm fire**.
+2. Tap a fire and choose **Mark as cleared** when it's out.
+
+Bluetooth positioning is in the menu under **Bluetooth location**.
+
+---
+
+## Editing the map
+
+All of these are in `evacuation-app-blank/`.
+
+| To change | Edit |
+| --- | --- |
+| Room shapes, walls, doors | `utils/floorShapes.js` |
+| Room names, exits, walkable connections | `utils/floorNodes.js` |
+| Doorways that routes pass through | `utils/floorGraph.js` |
+| Colors and fonts | `theme.js` |
+
+Run `npm run check:map` afterwards. It fails if a route crosses a wall or a room can't reach an exit.
 
 ---
 
