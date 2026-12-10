@@ -37,8 +37,8 @@ function AdminPanel({ fires, draft, placing, selectedFire, onReport, onCancel, o
           </Txt>
           <Txt variant="small" style={styles.dim}>
             {draft
-              ? `${draft.where}, floor ${draft.floor}. Tap the map again to move it.`
-              : "Tap the spot on the map. Nothing is reported until you confirm."}
+              ? `${draft.where}, floor ${draft.floor}. Routes will avoid the circle. Tap the map to move it.`
+              : "Tap the spot on the map. The dashed circle is the area routes will avoid."}
           </Txt>
         </View>
         <View style={styles.actions}>

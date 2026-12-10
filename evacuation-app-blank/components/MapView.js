@@ -15,10 +15,11 @@ const { Circle, G, Line, Path, Polygon, Polyline, Rect, Text: SvgText } = requir
 const FloorLayer = require("./FloorLayer");
 const { SiteLayer, pts } = require("./SiteLayer");
 const { ICON_PATHS } = require("./Icon");
-const { FireZone, FirePin } = require("./FireMarker");
+const { FireZone, FirePin, FireAim } = require("./FireMarker");
 const { getFloorShapes, findRoomAt } = require("../utils/floorShapes");
 const { getNodesForFloor, getNodeById } = require("../utils/floorNodes");
 const { getEdgesForFloor, getEdgePoints } = require("../utils/floorGraph");
+const { HAZARD_RADIUS } = require("../utils/fireZones");
 const { normToWorld, worldToNorm, normLengthToWorld, boundsOf } = require("../utils/mapGeometry");
 const { colors, fonts, mapColors, roomStyles } = require("../theme");
 
@@ -140,6 +141,8 @@ const MapView = React.forwardRef(function MapView(
     legs,
     selectedNodeId,
     fireZones = [],
+    /** Show the fire area at the mouse, or mid-map on touch screens, until a spot is tapped. */
+    aiming = false,
     draftFire = null,
     selectedFireId,
     devMode = false,
@@ -326,15 +329,37 @@ const MapView = React.forwardRef(function MapView(
     return () => el.removeEventListener("wheel", onWheel);
   }, [zoomAround]);
 
+  const [mouse, setMouse] = React.useState(null);
+  React.useEffect(() => {
+    if (Platform.OS !== "web" || !aiming) return undefined;
+    const el = hostRef.current;
+    const onMove = (e) => {
+      if (e.pointerType !== "mouse") return;
+      const box = el.getBoundingClientRect();
+      setMouse({ x: e.clientX - box.left, y: e.clientY - box.top });
+    };
+    const onLeave = () => setMouse(null);
+    el.addEventListener("pointermove", onMove);
+    el.addEventListener("pointerleave", onLeave);
+    return () => {
+      el.removeEventListener("pointermove", onMove);
+      el.removeEventListener("pointerleave", onLeave);
+      setMouse(null);
+    };
+  }, [aiming]);
+  const aim = aiming
+    ? mouse || { x: (inset.left + size.w - inset.right) / 2, y: (inset.top + size.h - inset.bottom) / 2 }
+    : null;
+
   React.useEffect(() => () => cancelAnimationFrame(frame.current), []);
 
   return (
-    <View ref={hostRef} style={styles.host} onLayout={onLayout} {...pan.panHandlers} accessibilityLabel={`Map of floor ${floor}`}>
+    <View ref={hostRef} style={[styles.host, aiming && styles.aiming]} onLayout={onLayout} {...pan.panHandlers} accessibilityLabel={`Map of floor ${floor}`}>
       {camera && size.w ? (
         <View style={[StyleSheet.absoluteFill, styles.noTouch]}>
           <Svg width={size.w} height={size.h}>
             <MapContent
-              {...{ floor, camera, size, userLocation, legs, selectedNodeId, fireZones, draftFire, selectedFireId, devMode, devMarkers }}
+              {...{ floor, camera, size, userLocation, legs, selectedNodeId, fireZones, aim, draftFire, selectedFireId, devMode, devMarkers }}
             />
           </Svg>
         </View>
@@ -379,7 +404,7 @@ function BeyondEnd({ points, isNext, floor, goalId }) {
 }
 
 function MapContent({
-  floor, camera, size, userLocation, legs, selectedNodeId, fireZones, draftFire,
+  floor, camera, size, userLocation, legs, selectedNodeId, fireZones, aim, draftFire,
   selectedFireId, devMode, devMarkers,
 }) {
   const { x: cx, y: cy, k } = camera;
@@ -400,7 +425,7 @@ function MapContent({
 
   // Keep the destination's name off the route line: label goes on the far side of the pin.
   const last = routePoints?.slice(-2);
-  const labelAbove = last ? last[1].y < last[0].y : false;
+  const labelAbove = last && !beyond ? last[1].y < last[0].y : false;
 
   const pinScale = clamp(k / 1.1, 0.6, 1);
   const pins = getNodesForFloor(floor)
@@ -507,6 +532,8 @@ function MapContent({
         <FirePin key={z.id} {...normToScreen(z)} scale={z.draft || z.id === selectedFireId ? 1.15 : 0.9} draft={z.draft} />
       ))}
 
+      {aim ? <FireAim {...aim} r={HAZARD_RADIUS * k} /> : null}
+
       {devMode ? <DevOverlay floor={floor} normToScreen={normToScreen} markers={devMarkers} showNames={k > 1.2} /> : null}
     </G>
   );
@@ -556,6 +583,7 @@ const styles = StyleSheet.create({
     backgroundColor: mapColors.ground,
     ...Platform.select({ web: { cursor: "grab", touchAction: "none", userSelect: "none" }, default: {} }),
   },
+  aiming: Platform.select({ web: { cursor: "crosshair" }, default: {} }),
   noTouch: { pointerEvents: "none" },
 });
 

@@ -12,4 +12,4 @@ function createFireZone({ floor, x, y }) {
   return { id: makeId(), floor, x, y, radius: worldLengthToNorm(floor, HAZARD_RADIUS) };
 }
 
-module.exports = { createFireZone };
+module.exports = { createFireZone, HAZARD_RADIUS };

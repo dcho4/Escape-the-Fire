@@ -34,4 +34,14 @@ function FirePin({ x, y, scale = 1, draft }) {
   );
 }
 
-module.exports = { FireZone, FirePin };
+/** Where the fire would go, before anything is placed: the area routes will avoid, and its center. */
+function FireAim({ x, y, r }) {
+  return (
+    <G>
+      <FireZone id="zone_aim" x={x} y={y} r={r} draft />
+      <Circle cx={x} cy={y} r={3.5} fill={colors.red} stroke="#ffffff" strokeWidth={1.5} />
+    </G>
+  );
+}
+
+module.exports = { FireZone, FirePin, FireAim };

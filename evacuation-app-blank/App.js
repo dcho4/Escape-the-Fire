@@ -175,8 +175,12 @@ function EvacuationApp() {
       return;
     }
     if (admin) {
-      if (placing) setDraftFire(createFireZone({ floor: f, ...point }));
-      else setSelectedFireId(fireId);
+      if (placing) {
+        const draft = createFireZone({ floor: f, ...point });
+        setDraftFire(draft);
+        // Close enough to judge the area before confirming.
+        mapRef.current?.fit([draft], { maxZoom: 1.8 });
+      } else setSelectedFireId(fireId);
       return;
     }
     const isRoom = nodeId && getNodeById(nodeId).type === "room";
@@ -279,6 +283,7 @@ function EvacuationApp() {
         legs={hasRoute ? legs : null}
         selectedNodeId={selectedNodeId}
         fireZones={fires}
+        aiming={placing && !draftFire}
         draftFire={draftFire}
         selectedFireId={selectedFireId}
         devMode={devMode}
