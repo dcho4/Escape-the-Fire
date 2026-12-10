@@ -137,8 +137,7 @@ const MapView = React.forwardRef(function MapView(
   {
     floor,
     userLocation,
-    route,
-    destinationId,
+    legs,
     selectedNodeId,
     fireZones = [],
     draftFire = null,
@@ -204,9 +203,9 @@ const MapView = React.forwardRef(function MapView(
   React.useImperativeHandle(
     ref,
     () => ({
-      /** Frame normalized points on a floor. */
-      fit(floorId, points, { maxZoom = 2.4 } = {}) {
-        const world = points.map((p) => normToWorld(floorId, p)).map((p) => [p.x, p.y]);
+      /** Frame normalized points. Each carries its own `floor`, so a trip can span both. */
+      fit(points, { maxZoom = 2.4 } = {}) {
+        const world = points.map((p) => normToWorld(p.floor, p)).map((p) => [p.x, p.y]);
         if (!live.current.size.w) {
           pendingFit.current = { world, maxZoom };
           return;
@@ -335,7 +334,7 @@ const MapView = React.forwardRef(function MapView(
         <View style={[StyleSheet.absoluteFill, styles.noTouch]}>
           <Svg width={size.w} height={size.h}>
             <MapContent
-              {...{ floor, camera, size, userLocation, route, destinationId, selectedNodeId, fireZones, draftFire, selectedFireId, devMode, devMarkers }}
+              {...{ floor, camera, size, userLocation, legs, selectedNodeId, fireZones, draftFire, selectedFireId, devMode, devMarkers }}
             />
           </Svg>
         </View>
@@ -344,8 +343,43 @@ const MapView = React.forwardRef(function MapView(
   );
 });
 
+/**
+ * Split a trip into the leg on the floor being viewed and, for a stairs trip, the leg on the other
+ * floor. Both floors share world coordinates, so the two lines meet at the stairs.
+ */
+function layoutTrip(legs, floor, toScreen) {
+  const here = legs?.find((l) => l.floor === floor);
+  if (!here) return { routePoints: null, destinationId: null, beyond: null };
+  const screen = (l) => l.points.map((p) => toScreen(normToWorld(l.floor, p)));
+  const routePoints = screen(here);
+  const other = legs.find((l) => l !== here);
+  if (!other) return { routePoints, destinationId: here.id, beyond: null };
+  const isNext = legs.indexOf(other) > legs.indexOf(here);
+  const points = isNext ? [routePoints[routePoints.length - 1], ...screen(other)] : [...screen(other), routePoints[0]];
+  return { routePoints, destinationId: here.id, beyond: { points, isNext, floor: other.floor, goalId: other.id } };
+}
+
+/** Far end of the leg on the other floor: the exit it leads to, or where the person is now. */
+function BeyondEnd({ points, isNext, floor, goalId }) {
+  const { x, y } = isNext ? points[points.length - 1] : points[0];
+  return (
+    <G>
+      <Circle cx={x} cy={y} r={isNext ? 13 : 8} fill="#ffffff" stroke={isNext ? colors.green : colors.blue} strokeWidth={2.5} />
+      {isNext ? <MapIcon name="run" x={x} y={y} size={17} color={colors.green} /> : null}
+      <Label
+        lines={[isNext ? `${getNodeById(goalId).label}, floor ${floor}` : `You, floor ${floor}`]}
+        x={x}
+        y={y + 24}
+        size={13}
+        font={fonts.bold}
+        color={isNext ? colors.green : colors.blue}
+      />
+    </G>
+  );
+}
+
 function MapContent({
-  floor, camera, size, userLocation, route, destinationId, selectedNodeId, fireZones, draftFire,
+  floor, camera, size, userLocation, legs, selectedNodeId, fireZones, draftFire,
   selectedFireId, devMode, devMarkers,
 }) {
   const { x: cx, y: cy, k } = camera;
@@ -358,8 +392,9 @@ function MapContent({
   const userRoom = userLocation ? findRoomAt(floor, normToWorld(floor, userLocation)) : null;
   const selectedRoom = selectedNodeId ? rooms.find((r) => r.nodeId === selectedNodeId) : null;
   const userPoint = userLocation ? normToScreen(userLocation) : null;
-  const routePoints = route ? route.points.map(normToScreen) : null;
-  const routeString = routePoints ? routePoints.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ") : null;
+  const lineOf = (points) => points.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
+  const { routePoints, destinationId, beyond } = layoutTrip(legs, floor, toScreen);
+  const routeString = routePoints && lineOf(routePoints);
   const hazards = [...fireZones, ...(draftFire ? [{ ...draftFire, draft: true }] : [])].filter((z) => z.floor === floor);
   const zoneRadius = (z) => normLengthToWorld(floor, z.radius) * k;
 
@@ -382,13 +417,15 @@ function MapContent({
     obstacles.push({ x1: userPoint.x - 11, x2: userPoint.x + 11, y1: userPoint.y - 11, y2: userPoint.y + 11 });
   }
   // Keep names off the route line.
-  for (let i = 1; routePoints && i < routePoints.length; i += 1) {
-    const [a, b] = [routePoints[i - 1], routePoints[i]];
-    const steps = Math.min(200, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 8));
-    for (let s = 0; s <= steps; s += 1) {
-      const x = a.x + ((b.x - a.x) * s) / steps;
-      const y = a.y + ((b.y - a.y) * s) / steps;
-      obstacles.push({ x1: x - 5, x2: x + 5, y1: y - 5, y2: y + 5 });
+  for (const line of [routePoints, beyond?.points]) {
+    for (let i = 1; line && i < line.length; i += 1) {
+      const [a, b] = [line[i - 1], line[i]];
+      const steps = Math.max(1, Math.min(200, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / 8)));
+      for (let s = 0; s <= steps; s += 1) {
+        const x = a.x + ((b.x - a.x) * s) / steps;
+        const y = a.y + ((b.y - a.y) * s) / steps;
+        obstacles.push({ x1: x - 5, x2: x + 5, y1: y - 5, y2: y + 5 });
+      }
     }
   }
   const labels = layoutLabels(floor, toScreen, k, size, obstacles, selectedNodeId || userRoom?.nodeId);
@@ -419,6 +456,12 @@ function MapContent({
             })
         : null}
 
+      {beyond ? (
+        <G>
+          <Polyline points={lineOf(beyond.points)} fill="none" stroke="#ffffff" strokeWidth={9} strokeLinejoin="round" strokeLinecap="round" />
+          <Polyline points={lineOf(beyond.points)} fill="none" stroke={colors.green} strokeWidth={4.5} strokeDasharray="2 9" strokeLinejoin="round" strokeLinecap="round" />
+        </G>
+      ) : null}
       {routeString ? (
         <G>
           <Polyline points={routeString} fill="none" stroke="#ffffff" strokeWidth={11} strokeLinejoin="round" strokeLinecap="round" />
@@ -438,16 +481,19 @@ function MapContent({
       {pins.map(({ node, x, y, active }) => {
         const r = active ? 14 : 10 * pinScale;
         const isExit = node.type === "exit";
+        const name = active && !isExit && beyond ? `Stairs to floor ${beyond.floor}` : node.label;
         return (
           <G key={node.id}>
             <Circle cx={x} cy={y} r={r} fill={isExit ? colors.green : colors.textMuted} stroke="#ffffff" strokeWidth={2} />
             <MapIcon name={isExit ? "run" : "stairs"} x={x} y={y} size={r * 1.4} color="#ffffff" />
             {active || k > 1.5 ? (
-              <Label lines={[node.label]} x={x} y={active && labelAbove ? y - r - 10 : y + r + 10} size={active ? 13 : 11} font={fonts.bold} color={isExit ? colors.green : colors.textMuted} />
+              <Label lines={[name]} x={x} y={active && labelAbove ? y - r - 10 : y + r + 10} size={active ? 13 : 11} font={fonts.bold} color={isExit ? colors.green : colors.textMuted} />
             ) : null}
           </G>
         );
       })}
+
+      {beyond ? <BeyondEnd {...beyond} /> : null}
 
       {userPoint ? (
         <G>

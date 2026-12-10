@@ -120,23 +120,23 @@ function EvacuationApp() {
   }, [you, legs]);
 
   const hasRoute = trip.status === "exit" || trip.status === "stairs";
-  // The part of the trip on the floor being viewed. A stairs trip has a leg on each floor.
-  const leg = (hasRoute && legs.find((l) => l.floor === floor)) || null;
+  const tripOnFloor = hasRoute && legs.some((l) => l.floor === floor);
   const tripKey = hasRoute ? legs.map((l) => l.id).join(">") : null;
   const inset = wide
     ? { left: sidePanel + 48, right: 90, top: 48, bottom: 48 }
     : { left: 30, right: 74, top: insets.top + 96, bottom: panelHeight + 48 };
 
-  function showRoute(onFloor = you.floor) {
-    const points = (hasRoute && legs.find((l) => l.floor === onFloor)?.points) || [you];
-    mapRef.current?.fit(onFloor, points, { maxZoom: wide ? 2.6 : 1.9 });
+  /** Frames the whole trip, including the part on the other floor. */
+  function showRoute() {
+    const points = hasRoute ? legs.flatMap((l) => l.points.map((p) => ({ ...p, floor: l.floor }))) : [you];
+    mapRef.current?.fit(points, { maxZoom: wide ? 2.6 : 1.9 });
   }
 
   // Reframe when the trip changes: new start, new exit, or the first time the panel has a size.
   const ready = panelHeight > 0;
   React.useEffect(() => {
-    if (!ready || admin || (floor !== you.floor && !leg) || (ble.enabled && !ble.follow)) return;
-    showRoute(floor);
+    if (!ready || admin || (floor !== you.floor && !tripOnFloor) || (ble.enabled && !ble.follow)) return;
+    showRoute();
   }, [ready, wide, floor, you, tripKey, admin]);
 
   function closeDetails() {
@@ -158,7 +158,7 @@ function EvacuationApp() {
     setSelectedFireId(null);
     setSelectedNodeId(node.id);
     setFloor(node.floor);
-    mapRef.current?.fit(node.floor, [node], { maxZoom: 1.8 });
+    mapRef.current?.fit([node], { maxZoom: 1.8 });
   }
 
   function startFrom(nodeId) {
@@ -199,7 +199,7 @@ function EvacuationApp() {
     setSelectedFireId(fire?.id || null);
     if (!fire) return;
     setFloor(fire.floor);
-    mapRef.current?.fit(fire.floor, [fire], { maxZoom: 1.8 });
+    mapRef.current?.fit([fire], { maxZoom: 1.8 });
   }
 
   function clearFire(id) {
@@ -276,8 +276,7 @@ function EvacuationApp() {
         ref={mapRef}
         floor={floor}
         userLocation={floor === you.floor ? you : null}
-        route={leg}
-        destinationId={leg?.id || null}
+        legs={hasRoute ? legs : null}
         selectedNodeId={selectedNodeId}
         fireZones={fires}
         draftFire={draftFire}
