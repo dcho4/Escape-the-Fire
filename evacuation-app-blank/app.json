@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "evacuation-app-blank",
+    "name": "Escape the Fire",
     "slug": "evacuation-app-blank",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -35,7 +35,8 @@
           "neverForLocation": true,
           "bluetoothAlwaysPermission": "Allow $(PRODUCT_NAME) to use Bluetooth to detect evacuation beacons nearby."
         }
-      ]
+      ],
+      "expo-font"
     ]
   }
 }
