@@ -1,92 +1,31 @@
-/**
- * Pick which room the user is "in" for map highlighting.
- *
- * Uses nearest `type: "room"` node in normalized coordinates. Tune `radius`
- * per node later with optional `roomRadius` on the node object.
- *
- * If no room is within `maxDistance`, returns null (user may be in a hall).
- */
+/** Which room is a point in? Uses the real room polygons from `floorShapes.js`. */
 
-const { getNodesForFloor } = require("./floorNodes");
+const { getNodesForFloor, getNodeById } = require("./floorNodes");
+const { findRoomAtNorm } = require("./floorShapes");
+const { normDistance } = require("./mapGeometry");
 
-function dist2(ax, ay, bx, by) {
-  const dx = ax - bx;
-  const dy = ay - by;
-  return dx * dx + dy * dy;
+/** Node of the room containing a normalized point, or null in hallways and outdoors. */
+function getRoomNodeAt(location, floor) {
+  if (!location) return null;
+  const shape = findRoomAtNorm(floor, location);
+  return shape?.nodeId ? getNodeById(shape.nodeId) : null;
 }
 
-/**
- * @param {{ x: number, y: number }} userLocation normalized
- * @param {number} floor
- * @param {number} [maxDistance] max Euclidean distance in normalized space (0..~1.4)
- */
-function getHighlightedRoomForUser(userLocation, floor, maxDistance = 0.22) {
-  if (!userLocation || typeof userLocation.x !== "number" || typeof userLocation.y !== "number") {
-    return null;
-  }
-  const rooms = getNodesForFloor(floor).filter((n) => n.type === "room");
-  if (!rooms.length) return null;
-
-  const maxD2 = maxDistance * maxDistance;
+/** Short phrase for where a hazard is, e.g. "In Classroom 1" or "Hallway near Games". */
+function describeHazardLocation({ floor, x, y }) {
+  const room = getRoomNodeAt({ x, y }, floor);
+  if (room) return `In ${room.label}`;
   let best = null;
-  let bestD2 = Infinity;
-
-  for (const room of rooms) {
-    const r = typeof room.roomRadius === "number" ? room.roomRadius : maxDistance;
-    const d2 = dist2(userLocation.x, userLocation.y, room.x, room.y);
-    if (d2 <= r * r && d2 < bestD2) {
-      best = room;
-      bestD2 = d2;
-    }
-  }
-
-  // If nothing within per-room radius, fall back to nearest room within maxDistance
-  if (!best) {
-    for (const room of rooms) {
-      const d2 = dist2(userLocation.x, userLocation.y, room.x, room.y);
-      if (d2 <= maxD2 && d2 < bestD2) {
-        best = room;
-        bestD2 = d2;
-      }
-    }
-  }
-
-  return best;
-}
-
-/** Normalized map units: how close a point must be to snap a landmark name for hazard copy. */
-const NEAR_LANDMARK_FOR_COPY = 0.11;
-
-function pct01(v) {
-  return Math.round(Math.max(0, Math.min(1, v)) * 100);
-}
-
-/**
- * Short phrase for UI when placing a hazard (fire) on the map.
- * @param {number} floor
- * @param {number} x
- * @param {number} y
- */
-function describeMapPointForHazard(floor, x, y) {
-  const nodes = getNodesForFloor(floor);
-  if (!nodes.length) {
-    return `about ${pct01(x)}% from the left, ${pct01(y)}% from the top`;
-  }
-  let best = nodes[0];
-  let bestD2 = dist2(x, y, best.x, best.y);
-  for (let i = 1; i < nodes.length; i += 1) {
-    const n = nodes[i];
-    const d2 = dist2(x, y, n.x, n.y);
-    if (d2 < bestD2) {
-      bestD2 = d2;
+  let bestD = Infinity;
+  for (const n of getNodesForFloor(floor)) {
+    if (n.type === "hall") continue;
+    const d = normDistance(n, { x, y });
+    if (d < bestD) {
+      bestD = d;
       best = n;
     }
   }
-  const d = Math.sqrt(bestD2);
-  if (d <= NEAR_LANDMARK_FOR_COPY) {
-    return `next to ${best.label}`;
-  }
-  return `around ${pct01(x)}% from the left edge and ${pct01(y)}% from the top`;
+  return best ? `Near ${best.label}` : "On the map";
 }
 
-module.exports = { getHighlightedRoomForUser, describeMapPointForHazard };
+module.exports = { getRoomNodeAt, describeHazardLocation };

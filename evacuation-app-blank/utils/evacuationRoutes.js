@@ -1,35 +1,49 @@
 /**
- * Evacuation route polylines per floor.
- *
- * Floors 1–2: paths from `floorGraph.js` (accessibility graph in `floorNodes.js`).
- * Other floors: presets from `routes.js` only.
+ * Evacuation route candidates: the best path from the user to each exit, built from the walk
+ * graph in `floorNodes.js` + `floorGraph.js`. `pathfinding.getSafestRoute` picks the winner.
  */
 
-const { getRoutesForFloor } = require("./routes");
-const { shortestPath } = require("./floorGraph");
+const { shortestPath, getEdgePoints } = require("./floorGraph");
 const { getNodesForFloor, getNodeById } = require("./floorNodes");
-const { getHighlightedRoomForUser } = require("./roomHighlight");
-
-function dist(a, b) {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  return Math.sqrt(dx * dx + dy * dy);
-}
+const { getRoomNodeAt } = require("./roomHighlight");
+const { routeIsValid } = require("./pathfinding");
+const { normDistance } = require("./mapGeometry");
 
 /**
- * Graph node to start routing from: room if user is inside one, else nearest non-exit node.
- * @param {{ x: number, y: number }} userLocation
- * @param {number} floor
- * @returns {string | null}
+ * `priority` only breaks ties between equally long paths (lower wins).
+ * Stairs lead to another floor, so they are used only when no exit on this floor is reachable.
  */
-function pickGraphRoutingStartId(userLocation, floor) {
-  const room = getHighlightedRoomForUser(userLocation, floor);
+const GOALS = {
+  1: [
+    { goalId: "f1_exit_1", priority: 0 },
+    { goalId: "f1_exit_2", priority: 1 },
+    { goalId: "f1_exit_3", priority: 2 },
+    { goalId: "f1_stairs_e2", priority: 999, kind: "stairs" },
+  ],
+  2: [
+    { goalId: "f2_exit_1", priority: 0 },
+    { goalId: "f2_exit_2", priority: 1 },
+    { goalId: "f2_exit_7", priority: 2 },
+    { goalId: "f2_exit_3", priority: 3 },
+    { goalId: "f2_exit_4", priority: 4 },
+    { goalId: "f2_exit_6", priority: 5 },
+    { goalId: "f2_exit_north_private", priority: 6 },
+    { goalId: "f2_exit_bb_n", priority: 7 },
+    { goalId: "f2_stairs_e2", priority: 999, kind: "stairs" },
+  ],
+};
+
+const SNAP_MERGE_EPS = 0.002;
+
+/** Graph node to start from: the room the user is inside, else the nearest node that isn't an exit. */
+function pickGraphRoutingStartId(location, floor) {
+  const room = getRoomNodeAt(location, floor);
   if (room) return room.id;
   let bestId = null;
   let bestD = Infinity;
   for (const n of getNodesForFloor(floor)) {
     if (n.type === "exit") continue;
-    const d = dist(userLocation, { x: n.x, y: n.y });
+    const d = normDistance(location, n);
     if (d < bestD) {
       bestD = d;
       bestId = n.id;
@@ -38,124 +52,45 @@ function pickGraphRoutingStartId(userLocation, floor) {
   return bestId;
 }
 
-/**
- * @param {string[]} pathIds
- * @returns {{ x: number, y: number }[]}
- */
-function pathIdsToPoints(pathIds) {
-  return pathIds.map((id) => {
-    const n = getNodeById(id);
-    return { x: n.x, y: n.y };
-  });
+function pathIdsToPoints(floor, pathIds) {
+  const points = [];
+  for (let i = 1; i < pathIds.length; i += 1) {
+    const edge = getEdgePoints(floor, pathIds[i - 1], pathIds[i]);
+    points.push(...(i === 1 ? edge : edge.slice(1)));
+  }
+  return points;
 }
-
-/**
- * All evacuation goals on floor 2. `priority` is a tiebreaker only: `getSafestRoute` picks the
- * shortest fire-clear path first; when two paths have the same length, lower priority wins
- * (official exits 1–2, then mid, S, E1/E2, W1/W2).
- */
-const F1_EXIT_GOALS = [
-  { goalId: "f1_exit_1", routeId: "f1_exit1", priority: 0 },
-  { goalId: "f1_exit_2", routeId: "f1_exit2", priority: 1 },
-  { goalId: "f1_exit_3", routeId: "f1_exit3", priority: 2 },
-];
-
-const F1_STAIRS_GOALS = [
-  { goalId: "f1_stairs_e2", routeId: "f1_stairs_e2", priority: 999, kind: "stairs" },
-];
-
-const F2_EXIT_GOALS = [
-  { goalId: "f2_exit_1", routeId: "f2_exit1", priority: 0 },
-  { goalId: "f2_exit_2", routeId: "f2_exit2", priority: 1 },
-  { goalId: "f2_exit_7", routeId: "f2_exit_door_s", priority: 2 },
-  { goalId: "f2_exit_3", routeId: "f2_exit_door_e1", priority: 3 },
-  { goalId: "f2_exit_4", routeId: "f2_exit_door_e2", priority: 4 },
-  { goalId: "f2_exit_6", routeId: "f2_exit_door_w2", priority: 5 },
-  { goalId: "f2_exit_bb_n", routeId: "f2_exit_bb_n", priority: 7 },
-];
-
-const SNAP_MERGE_EPS = 0.002;
 
 /**
  * @param {number} floor
- * @param {{ x: number, y: number } | null | undefined} userLocation
+ * @param {{ x: number, y: number } | null} location normalized
+ * @param {Array<{ floor: number, x: number, y: number, radius: number }>} [fireZones]
  */
-function getEvacuationRoutesForFloor(floor, userLocation) {
-  const staticRoutes = getRoutesForFloor(floor);
+function getEvacuationRoutesForFloor(floor, location, fireZones = []) {
+  if (!location) return [];
+  const startId = pickGraphRoutingStartId(location, floor);
+  if (!startId) return [];
 
-  const useGraph =
-    (floor === 1 || floor === 2) &&
-    userLocation &&
-    typeof userLocation.x === "number" &&
-    typeof userLocation.y === "number";
+  const hazards = fireZones.filter((z) => z.floor === floor);
+  const isEdgeBlocked = hazards.length
+    ? (e) => !routeIsValid(getEdgePoints(floor, e.from, e.to), hazards)
+    : undefined;
 
-  if (!useGraph) {
-    return staticRoutes;
+  const routes = [];
+  for (const { goalId, priority, kind } of GOALS[floor] || []) {
+    const pathIds = shortestPath(floor, startId, goalId, isEdgeBlocked);
+    if (!pathIds || pathIds.length < 2) continue;
+    const points = pathIdsToPoints(floor, pathIds);
+    const start = { x: location.x, y: location.y };
+    const rest = normDistance(start, points[0]) > SNAP_MERGE_EPS ? points : points.slice(1);
+    routes.push({ id: goalId, priority, kind, points: [start, ...rest] });
   }
-
-  const startId = pickGraphRoutingStartId(userLocation, floor);
-  if (!startId) return staticRoutes;
-
-  // Special case: N private room should never "escape" to other exits via static fallbacks.
-  // If the private exit is blocked (e.g. hazard placed on it), the correct result is "no safe route".
-  if (floor === 2 && startId === "f2_room_north_private") {
-    const out = [];
-    const goalId = "f2_exit_north_private";
-    const routeId = "f2_exit_north_private";
-    const priority = 6;
-    const pathIds = shortestPath(2, startId, goalId);
-    if (!pathIds || pathIds.length < 2) return [];
-    let pts = pathIdsToPoints(pathIds);
-    if (dist(userLocation, pts[0]) > SNAP_MERGE_EPS) {
-      pts = [{ x: userLocation.x, y: userLocation.y }, ...pts];
-    } else {
-      pts = [{ x: userLocation.x, y: userLocation.y }, ...pts.slice(1)];
-    }
-    out.push({ id: routeId, points: pts, priority, nodeIds: pathIds });
-    return out;
-  }
-
-  const goals =
-    floor === 1
-      ? [...F1_EXIT_GOALS, ...F1_STAIRS_GOALS]
-      : F2_EXIT_GOALS;
-  const out = [];
-  for (const { goalId, routeId, priority, kind } of goals) {
-    const pathIds = shortestPath(floor, startId, goalId);
-    if (!pathIds || pathIds.length < 2) {
-      const fallback = staticRoutes.find((r) => r.id === routeId);
-      if (fallback) out.push({ ...fallback, priority, kind });
-      continue;
-    }
-    let pts = pathIdsToPoints(pathIds);
-    if (dist(userLocation, pts[0]) > SNAP_MERGE_EPS) {
-      pts = [{ x: userLocation.x, y: userLocation.y }, ...pts];
-    } else {
-      pts = [{ x: userLocation.x, y: userLocation.y }, ...pts.slice(1)];
-    }
-    out.push({ id: routeId, points: pts, priority, kind, nodeIds: pathIds });
-  }
-
-  return out.length > 0 ? out : staticRoutes;
+  return routes;
 }
 
-/**
- * Human-readable destination for the evacuation panel (uses exit node labels from `floorNodes.js`).
- * @param {number} floor
- * @param {string} routeId
- */
-function getRouteDisplayTitle(floor, routeId) {
-  const goals =
-    floor === 1 ? [...F1_EXIT_GOALS, ...F1_STAIRS_GOALS] : floor === 2 ? F2_EXIT_GOALS : [];
-  const hit = goals.find((g) => g.routeId === routeId);
-  if (hit) {
-    const node = getNodeById(hit.goalId);
-    if (node && node.label) return node.label;
-  }
-  return routeId
-    .replace(/_/g, " ")
-    .replace(/([a-z])([A-Z0-9])/g, "$1 $2")
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+/** Name of the exit (or stairs) a route leads to. Route ids are goal node ids. */
+function getRouteDestination(routeId) {
+  return getNodeById(routeId);
 }
 
-module.exports = { getEvacuationRoutesForFloor, pickGraphRoutingStartId, getRouteDisplayTitle };
+module.exports = { getEvacuationRoutesForFloor, pickGraphRoutingStartId, getRouteDestination };

@@ -1,11 +1,11 @@
 /**
- * Route selection among predefined polylines (shortest valid path).
+ * Picks the shortest route that stays clear of every hazard.
  *
- * Floors 1–2 polylines are built in `utils/evacuationRoutes.js` from `floorGraph.js`
- * (Dijkstra along hall/room edges). Floor 1 still uses presets in `routes.js`.
- * When fires block corridors, filter edges or raise weights before path search.
- * Keep segment–circle helpers for fire vs. polyline hit tests.
+ * Candidate routes (one per exit, already detoured around hazards where possible) come from
+ * `evacuationRoutes.js`. All distances are true to scale: see `mapGeometry.normDistance`.
  */
+
+const { FRAME_ASPECT, normDistance } = require("./mapGeometry");
 
 function clamp01(n) {
   if (Number.isNaN(n)) return 0;
@@ -14,11 +14,7 @@ function clamp01(n) {
   return n;
 }
 
-function dist(a, b) {
-  const dx = a.x - b.x;
-  const dy = a.y - b.y;
-  return Math.sqrt(dx * dx + dy * dy);
-}
+const dist = normDistance;
 
 function routeDistance(points) {
   if (!Array.isArray(points) || points.length < 2) return 0;
@@ -30,20 +26,7 @@ function routeDistance(points) {
 }
 
 function distancePointToSegment(p, a, b) {
-  // Returns minimum distance from point p to segment ab (all in normalized space).
-  const abx = b.x - a.x;
-  const aby = b.y - a.y;
-  const apx = p.x - a.x;
-  const apy = p.y - a.y;
-
-  const abLenSq = abx * abx + aby * aby;
-  if (abLenSq === 0) return dist(p, a);
-
-  let t = (apx * abx + apy * aby) / abLenSq;
-  t = clamp01(t);
-
-  const closest = { x: a.x + t * abx, y: a.y + t * aby };
-  return dist(p, closest);
+  return dist(p, closestPointOnSegment(p, a, b).point);
 }
 
 function segmentIntersectsCircle(a, b, center, radius) {
@@ -53,14 +36,14 @@ function segmentIntersectsCircle(a, b, center, radius) {
 
 function closestPointOnSegment(p, a, b) {
   const abx = b.x - a.x;
-  const aby = b.y - a.y;
+  const aby = (b.y - a.y) * FRAME_ASPECT;
   const apx = p.x - a.x;
-  const apy = p.y - a.y;
+  const apy = (p.y - a.y) * FRAME_ASPECT;
   const abLenSq = abx * abx + aby * aby;
   if (abLenSq === 0) return { point: { x: a.x, y: a.y }, t: 0 };
   let t = (apx * abx + apy * aby) / abLenSq;
   t = clamp01(t);
-  return { point: { x: a.x + t * abx, y: a.y + t * aby }, t };
+  return { point: { x: a.x + t * abx, y: a.y + t * (b.y - a.y) }, t };
 }
 
 /**
