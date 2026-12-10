@@ -103,11 +103,15 @@ function VisitorPanel({ trip, floor, place, fire, fireCount, onStartHere, onClos
         title={viaStairs ? `Stairs to floor ${trip.nextFloor}` : trip.destination}
         subtitle={`${formatTrip(trip.feet)}\nFrom ${trip.from}, floor ${trip.floor}`}
       />
-      {viaStairs ? <Txt variant="small">No clear exit on this floor. Take the stairs, then follow the next route.</Txt> : null}
+      {viaStairs ? (
+        <Txt variant="small">
+          {`Every exit on floor ${trip.floor} is blocked. Take the stairs ${trip.nextFloor > trip.floor ? "up" : "down"}, then leave by ${trip.destination} on floor ${trip.nextFloor}.`}
+        </Txt>
+      ) : null}
       <View style={styles.actions}>
         <Button label="Change location" onPress={onChangeStart} style={styles.grow} />
         {onOtherFloor ? (
-          <Button label="Show my route" tone="green" onPress={() => onFloor(trip.floor)} style={styles.grow} />
+          <Button label={viaStairs ? `Back to floor ${trip.floor}` : "Show my route"} tone="green" onPress={() => onFloor(trip.floor)} style={styles.grow} />
         ) : viaStairs ? (
           <Button label={`I'm on floor ${trip.nextFloor}`} tone="green" onPress={onArriveFloor} style={styles.grow} />
         ) : null}

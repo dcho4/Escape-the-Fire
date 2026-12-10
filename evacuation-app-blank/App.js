@@ -22,8 +22,7 @@ const SearchBar = require("./components/SearchBar");
 const VisitorPanel = require("./components/VisitorPanel");
 const { AdminBar, AdminPanel } = require("./components/AdminPanel");
 const { startBleScanning } = require("./services/bleScanner");
-const { getEvacuationRoutesForFloor, getRouteDestination } = require("./utils/evacuationRoutes");
-const { getSafestRoute } = require("./utils/pathfinding");
+const { planEvacuation } = require("./utils/evacuationRoutes");
 const { createFireZone } = require("./utils/fireZones");
 const { estimateLocationFromRssi } = require("./utils/locationEstimator");
 const { getNodeById } = require("./utils/floorNodes");
@@ -95,11 +94,10 @@ function EvacuationApp() {
     return { floor: n.floor, x: n.x, y: n.y };
   }, [ble.enabled, bleEstimated, startNodeId]);
 
-  const { route, computeMs } = React.useMemo(() => {
+  const { legs, computeMs } = React.useMemo(() => {
     const t0 = now();
-    const routes = getEvacuationRoutesForFloor(you.floor, you, fires);
-    const best = getSafestRoute({ location: you, routes, fireZones: fires, floor: you.floor });
-    return { route: best, computeMs: now() - t0 };
+    const plan = planEvacuation(you, fires);
+    return { legs: plan, computeMs: now() - t0 };
   }, [you, fires]);
 
   React.useEffect(() => {
@@ -113,30 +111,33 @@ function EvacuationApp() {
     const room = getRoomNodeAt(you, you.floor);
     const base = { floor: you.floor, from: room?.label || "your location" };
     if (room && getRoomByNodeId(you.floor, room.id).type === "outdoor") return { ...base, status: "outside" };
-    if (!route) return { ...base, status: "blocked" };
-    const goal = getRouteDestination(route.id);
-    const feet = normLengthToWorld(you.floor, route.distance) * FEET_PER_UNIT;
-    if (goal.type !== "stairs") return { ...base, status: "exit", destination: goal.label, feet };
-    const landing = getNodeById(goal.meta.linkedStairsId);
-    return { ...base, status: "stairs", feet, nextFloor: landing.floor, landingId: landing.id };
-  }, [you, route]);
+    if (!legs) return { ...base, status: "blocked" };
+    const feet = legs.reduce((sum, leg) => sum + normLengthToWorld(leg.floor, leg.distance) * FEET_PER_UNIT, 0);
+    const destination = getNodeById(legs[legs.length - 1].id).label;
+    if (legs.length === 1) return { ...base, status: "exit", destination, feet };
+    const landing = getNodeById(getNodeById(legs[0].id).meta.linkedStairsId);
+    return { ...base, status: "stairs", destination, feet, nextFloor: landing.floor, landingId: landing.id };
+  }, [you, legs]);
 
   const hasRoute = trip.status === "exit" || trip.status === "stairs";
-  const destinationId = hasRoute ? route.id : null;
+  // The part of the trip on the floor being viewed. A stairs trip has a leg on each floor.
+  const leg = (hasRoute && legs.find((l) => l.floor === floor)) || null;
+  const tripKey = hasRoute ? legs.map((l) => l.id).join(">") : null;
   const inset = wide
     ? { left: sidePanel + 48, right: 90, top: 48, bottom: 48 }
     : { left: 30, right: 74, top: insets.top + 96, bottom: panelHeight + 48 };
 
-  function showRoute() {
-    mapRef.current?.fit(you.floor, hasRoute ? [you, ...route.points] : [you], { maxZoom: wide ? 2.6 : 1.9 });
+  function showRoute(onFloor = you.floor) {
+    const points = (hasRoute && legs.find((l) => l.floor === onFloor)?.points) || [you];
+    mapRef.current?.fit(onFloor, points, { maxZoom: wide ? 2.6 : 1.9 });
   }
 
   // Reframe when the trip changes: new start, new exit, or the first time the panel has a size.
   const ready = panelHeight > 0;
   React.useEffect(() => {
-    if (!ready || admin || floor !== you.floor || (ble.enabled && !ble.follow)) return;
-    showRoute();
-  }, [ready, wide, floor, you, destinationId, admin]);
+    if (!ready || admin || (floor !== you.floor && !leg) || (ble.enabled && !ble.follow)) return;
+    showRoute(floor);
+  }, [ready, wide, floor, you, tripKey, admin]);
 
   function closeDetails() {
     setSelectedNodeId(null);
@@ -275,8 +276,8 @@ function EvacuationApp() {
         ref={mapRef}
         floor={floor}
         userLocation={floor === you.floor ? you : null}
-        route={hasRoute && floor === you.floor ? route : null}
-        destinationId={destinationId}
+        route={leg}
+        destinationId={leg?.id || null}
         selectedNodeId={selectedNodeId}
         fireZones={fires}
         draftFire={draftFire}

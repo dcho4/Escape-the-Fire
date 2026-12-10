@@ -2,13 +2,15 @@
  * Sanity check for the map data. Run with `npm run check:map` after editing nodes or shapes.
  *  1. Every room node sits inside its own room polygon.
  *  2. No walking edge crosses a wall anywhere except at a doorway.
- *  3. Every room can reach an exit.
+ *  3. Every room can reach an exit on its own floor, without the stairs.
+ *  4. With every exit on one floor on fire, every room with an indoor path to the stairs
+ *     gets out that way. With both floors blocked, no route is offered.
  */
 const { getNodesForFloor, getNodeById } = require("../utils/floorNodes");
-const { getEdgesForFloor, getEdgePoints } = require("../utils/floorGraph");
+const { getEdgesForFloor, getEdgePoints, shortestPath } = require("../utils/floorGraph");
 const { getFloorShapes, findRoomAtNorm, getRoomByNodeId } = require("../utils/floorShapes");
-const { getEvacuationRoutesForFloor } = require("../utils/evacuationRoutes");
-const { getSafestRoute } = require("../utils/pathfinding");
+const { planEvacuation, EXITS, STAIRS } = require("../utils/evacuationRoutes");
+const { createFireZone } = require("../utils/fireZones");
 const { normToWorld } = require("../utils/mapGeometry");
 
 const NOT_WALLED = new Set(["commons", "outdoor"]);
@@ -45,9 +47,7 @@ for (const floor of [1, 2]) {
     const shape = getRoomByNodeId(floor, n.id);
     if (n.type === "room" && !shape) problems.push(`${n.id} has no room shape`);
     if (shape && findRoomAtNorm(floor, n) !== shape) problems.push(`${n.id} is outside its own room`);
-    if (n.type === "room" && !getSafestRoute({ location: n, floor, fireZones: [], routes: getEvacuationRoutesForFloor(floor, n) })) {
-      problems.push(`${n.id} cannot reach an exit`);
-    }
+    if (n.type === "room" && planEvacuation(n)?.length !== 1) problems.push(`${n.id} cannot reach an exit on its floor`);
   }
 
   for (const r of shapes.rooms) {
@@ -65,6 +65,27 @@ for (const floor of [1, 2]) {
         }
       }
     }
+  }
+}
+
+const firesAtExits = (floor) => EXITS[floor].map((id) => createFireZone(getNodeById(id)));
+
+for (const floor of [1, 2]) {
+  const other = floor === 1 ? 2 : 1;
+  for (const id of STAIRS[floor]) {
+    const landing = getNodeById(getNodeById(id).meta.linkedStairsId);
+    if (landing?.floor !== other || landing.meta.linkedStairsId !== id) problems.push(`${id} is not linked both ways`);
+  }
+  for (const n of getNodesForFloor(floor)) {
+    const isOutdoors = getRoomByNodeId(floor, n.id)?.type === "outdoor";
+    // North Room opens only to the outside, so there is no indoor path from it to the stairs.
+    const hasStairs = STAIRS[floor].some((id) => shortestPath(floor, n.id, id));
+    if (!["room", "stairs"].includes(n.type) || isOutdoors || !hasStairs) continue;
+    const legs = planEvacuation(n, firesAtExits(floor));
+    if (legs?.length !== 2 || !STAIRS[floor].includes(legs[0].id) || !EXITS[other].includes(legs[1].id)) {
+      problems.push(`${n.id} does not fall back to the stairs when floor ${floor} exits are blocked`);
+    }
+    if (planEvacuation(n, [...firesAtExits(1), ...firesAtExits(2)])) problems.push(`${n.id} gets a route with every exit blocked`);
   }
 }
 
